@@ -13,7 +13,7 @@ from cook_agent.agent import process_agent_stream
 from cook_agent.config import Settings
 from cook_agent.llm.chef import ChefService
 from cook_agent.llm.planner import PlannerService
-from cook_agent.llm.provider import GeminiProvider
+from cook_agent.llm.provider import GeminiProvider, MockProvider
 from cook_agent.retrieval.bing_strategy import BingRecipeStrategy
 from cook_agent.retrieval.mcp_strategy import MCPRecipeStrategy, discover_default_command
 from cook_agent.retrieval.playwright_strategy import PlaywrightRecipeStrategy
@@ -34,13 +34,16 @@ def get_settings() -> Settings:
 
 def _build_runtime() -> dict[str, object]:
     settings = get_settings()
-    if not settings.gemini_api_key:
-        raise RuntimeError("GEMINI_API_KEY is required to stream meal plans")
-
-    provider = GeminiProvider(
-        api_key=settings.gemini_api_key,
-        model=settings.model_planner or settings.model_chef or "gemini-2.0-flash",
-    )
+    llm_provider = settings.llm_provider.strip().lower()
+    if llm_provider == "mock":
+        provider = MockProvider()
+    else:
+        if not settings.gemini_api_key:
+            raise RuntimeError("GEMINI_API_KEY is required to stream meal plans")
+        provider = GeminiProvider(
+            api_key=settings.gemini_api_key,
+            model=settings.model_planner or settings.model_chef or "gemini-2.0-flash",
+        )
     planner = PlannerService(provider, model=settings.model_planner)
     chef = ChefService(provider, model=settings.model_chef)
 

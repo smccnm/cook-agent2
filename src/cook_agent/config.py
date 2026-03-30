@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    llm_provider: str = Field(default="gemini", validation_alias="LLM_PROVIDER")
     gemini_api_key: str | None = Field(default=None, validation_alias="GEMINI_API_KEY")
     openai_api_key: str | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     openai_base_url: str | None = Field(default=None, validation_alias="OPENAI_BASE_URL")
@@ -24,6 +25,7 @@ class Settings(BaseSettings):
     )
 
     @field_validator(
+        "llm_provider",
         "gemini_api_key",
         "openai_api_key",
         "openai_base_url",

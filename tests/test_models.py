@@ -17,16 +17,18 @@ from cook_agent.models import (
     UserMenuConstraints,
 )
 from cook_agent.config import Settings
-from cook_agent.llm.provider import GeminiProvider, LLMProvider
+from cook_agent.llm.provider import GeminiProvider, LLMProvider, MockProvider
 
 
 def test_settings_defaults():
     settings = Settings(_env_file=None)
+    assert settings.llm_provider == "gemini"
     assert settings.request_timeout_seconds > 0
     assert settings.enable_playwright_fallback is False
 
 
 def test_settings_parses_env_aliases_and_blank_strings(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setenv("GEMINI_API_KEY", "")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
     monkeypatch.setenv("OPENAI_BASE_URL", "")
@@ -35,6 +37,7 @@ def test_settings_parses_env_aliases_and_blank_strings(monkeypatch):
 
     settings = Settings(_env_file=None)
 
+    assert settings.llm_provider == "mock"
     assert settings.gemini_api_key is None
     assert settings.openai_api_key == "openai-key"
     assert settings.openai_base_url is None
@@ -324,3 +327,25 @@ async def test_gemini_provider_falls_back_when_response_schema_is_rejected():
     assert result.plan_summary == "fallback"
     assert result.count == 2
     assert len(fake_client.models.generate_content_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_mock_provider_generates_queries_and_stream_chunks():
+    provider = MockProvider()
+
+    result = await provider.generate_structured(
+        prompt="我有3个土豆、2个番茄，做两菜一汤，想清淡少油，2人吃",
+        response_model=UserMenuConstraints,
+    )
+
+    assert result.portion_size == 2
+    assert result.global_requests
+    assert "清淡" in result.flavor_preferences
+    assert len(result.search_queries) >= 4
+
+    chunks = []
+    async for chunk in provider.stream(prompt="我有3个土豆和2个番茄"):
+        chunks.append(chunk)
+
+    assert chunks
+    assert any("本地演示菜单" in chunk for chunk in chunks)

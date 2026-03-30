@@ -39,6 +39,22 @@ def test_health_endpoint():
     assert response.json() == {"status": "ok"}
 
 
+def test_build_runtime_supports_mock_provider(monkeypatch):
+    from cook_agent import main
+    from cook_agent.llm.provider import MockProvider
+
+    main.get_settings.cache_clear()
+    monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setattr(main, "get_settings", lambda: main.Settings(_env_file=None))
+    monkeypatch.setattr(main, "discover_default_command", lambda: None)
+
+    runtime = main._build_runtime()
+
+    assert isinstance(runtime["planner"]._provider, MockProvider)
+    assert runtime["retrieval_service"] is not None
+
+
 def test_stream_meal_plan_endpoint_serializes_sse_events(monkeypatch):
     from cook_agent import main
 
