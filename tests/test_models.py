@@ -1,5 +1,5 @@
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from cook_agent.models import (
     DebugContextEventPayload,
@@ -17,6 +17,7 @@ from cook_agent.models import (
     UserMenuConstraints,
 )
 from cook_agent.config import Settings
+from cook_agent.llm.provider import GeminiProvider, LLMProvider
 
 
 def test_settings_defaults():
@@ -205,3 +206,86 @@ def test_extra_fields_are_rejected_where_models_forbid_them():
             instructions_or_snippet="先切片再翻炒。",
             extra_field="nope",
         )
+
+
+class _FakeStructuredResponse:
+    def __init__(self, parsed=None, text=None):
+        self.parsed = parsed
+        self.text = text
+
+
+class _FakeStreamChunk:
+    def __init__(self, text):
+        self.text = text
+
+
+class _FakeModelsClient:
+    def __init__(self):
+        self.generate_content_calls = []
+        self.generate_content_stream_calls = []
+
+    def generate_content(self, *, model, contents, config):
+        self.generate_content_calls.append(
+            {"model": model, "contents": contents, "config": config}
+        )
+        return _FakeStructuredResponse(parsed={"plan_summary": "ok", "count": 1})
+
+    def generate_content_stream(self, *, model, contents, config):
+        self.generate_content_stream_calls.append(
+            {"model": model, "contents": contents, "config": config}
+        )
+        return iter([_FakeStreamChunk("one"), _FakeStreamChunk("two")])
+
+
+class _FakeClient:
+    def __init__(self):
+        self.models = _FakeModelsClient()
+
+
+class _DemoPlanModel(BaseModel):
+    plan_summary: str
+    count: int
+
+
+def test_llm_provider_exposes_structured_and_stream_contracts():
+    assert hasattr(LLMProvider, "generate_structured")
+    assert hasattr(LLMProvider, "stream")
+
+
+def test_gemini_provider_requires_api_key():
+    with pytest.raises(ValueError):
+        GeminiProvider(api_key="")
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_generate_structured_uses_response_schema():
+    fake_client = _FakeClient()
+    provider = GeminiProvider(api_key="test-key", client=fake_client)
+
+    result = await provider.generate_structured(
+        prompt="plan this",
+        response_model=_DemoPlanModel,
+        model="gemini-test",
+    )
+
+    assert result.plan_summary == "ok"
+    assert result.count == 1
+    call = fake_client.models.generate_content_calls[0]
+    assert call["model"] == "gemini-test"
+    assert call["contents"] == "plan this"
+    assert call["config"].response_schema is _DemoPlanModel
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_stream_yields_text_chunks():
+    fake_client = _FakeClient()
+    provider = GeminiProvider(api_key="test-key", client=fake_client)
+
+    chunks = []
+    async for chunk in provider.stream(prompt="stream this", model="gemini-stream"):
+        chunks.append(chunk)
+
+    assert chunks == ["one", "two"]
+    call = fake_client.models.generate_content_stream_calls[0]
+    assert call["model"] == "gemini-stream"
+    assert call["contents"] == "stream this"
