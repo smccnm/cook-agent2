@@ -237,6 +237,24 @@ class _FakeModelsClient:
         return iter([_FakeStreamChunk("one"), _FakeStreamChunk("two")])
 
 
+class _FallbackFakeModelsClient(_FakeModelsClient):
+    def __init__(self):
+        super().__init__()
+        self._first_call = True
+
+    def generate_content(self, *, model, contents, config):
+        self.generate_content_calls.append(
+            {"model": model, "contents": contents, "config": config}
+        )
+        if self._first_call:
+            self._first_call = False
+            raise ValueError(
+                "1 validation error for Schema properties.portion_size.exclusiveMinimum "
+                "Extra inputs are not permitted"
+            )
+        return _FakeStructuredResponse(text='{"plan_summary":"fallback","count":2}')
+
+
 class _FakeClient:
     def __init__(self):
         self.models = _FakeModelsClient()
@@ -289,3 +307,20 @@ async def test_gemini_provider_stream_yields_text_chunks():
     call = fake_client.models.generate_content_stream_calls[0]
     assert call["model"] == "gemini-stream"
     assert call["contents"] == "stream this"
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_falls_back_when_response_schema_is_rejected():
+    fake_client = _FakeClient()
+    fake_client.models = _FallbackFakeModelsClient()
+    provider = GeminiProvider(api_key="test-key", client=fake_client)
+
+    result = await provider.generate_structured(
+        prompt="plan this",
+        response_model=_DemoPlanModel,
+        model="gemini-test",
+    )
+
+    assert result.plan_summary == "fallback"
+    assert result.count == 2
+    assert len(fake_client.models.generate_content_calls) == 2

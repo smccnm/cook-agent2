@@ -63,18 +63,30 @@ class GeminiProvider(LLMProvider):
         temperature: float | None = None,
         **kwargs: Any,
     ) -> ResponseModelT:
-        config = genai.types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=response_model,
-            system_instruction=system_instruction,
-            temperature=temperature,
+        config_kwargs = {
+            "response_mime_type": "application/json",
+            "system_instruction": system_instruction,
+            "temperature": temperature,
             **kwargs,
-        )
-        response = self._client.models.generate_content(
-            model=model or self._default_model,
-            contents=prompt,
-            config=config,
-        )
+        }
+        response = None
+        try:
+            response = self._client.models.generate_content(
+                model=model or self._default_model,
+                contents=prompt,
+                config=genai.types.GenerateContentConfig(
+                    response_schema=response_model,
+                    **config_kwargs,
+                ),
+            )
+        except Exception as exc:
+            if not _is_schema_compatibility_error(exc):
+                raise
+            response = self._client.models.generate_content(
+                model=model or self._default_model,
+                contents=prompt,
+                config=genai.types.GenerateContentConfig(**config_kwargs),
+            )
         parsed = getattr(response, "parsed", None)
         if isinstance(parsed, response_model):
             return parsed
@@ -107,3 +119,14 @@ class GeminiProvider(LLMProvider):
             text = getattr(chunk, "text", None)
             if text:
                 yield text
+
+
+def _is_schema_compatibility_error(exc: Exception) -> bool:
+    message = str(exc).casefold()
+    markers = (
+        "validation error for schema",
+        "extra inputs are not permitted",
+        "response_schema",
+        "exclusiveminimum",
+    )
+    return any(marker in message for marker in markers)
