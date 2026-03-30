@@ -1,10 +1,32 @@
 import json
+import sys
+from pathlib import Path
 
 from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app import parse_sse_line
 
 
 def _sse_messages(response) -> list[str]:
     return [line for line in response.iter_lines() if line]
+
+
+def test_parse_sse_line_extracts_json_payload():
+    raw = 'data: {"event":"recipe_stream","data":{"chunk":"你好"}}'
+
+    payload = parse_sse_line(raw)
+
+    assert payload == {
+        "event": "recipe_stream",
+        "data": {"chunk": "你好"},
+    }
+
+
+def test_parse_sse_line_ignores_non_data_lines():
+    assert parse_sse_line("event: recipe_stream") is None
+    assert parse_sse_line("") is None
 
 
 def test_health_endpoint():
