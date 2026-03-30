@@ -17,7 +17,6 @@
 
 第一版不强制打通但会预留完整接口的能力：
 
-- 小红书 MCP 实服务接入
 - Bing Search API 真正调用
 - 依赖登录态的站点抓取
 
@@ -56,6 +55,22 @@
 - 输出 `UserMenuConstraints`
 - 立刻推送 `planning_done` 事件
 
+Node 1 需要重点保证：
+
+- 搜索关键词数量充足，默认产出 4 到 8 个 query
+- 不只复述原始食材，还要进行经典菜品猜想和场景扩词
+- 每个 query 都应尽量绑定用户偏好和红线约束
+- 前端必须展示模型最终生成的全部 search queries，便于人工核查是否扩词充分
+
+`UserMenuConstraints` 需要包含以下核心字段：
+
+- `available_ingredients`
+- `allergies_and_dislikes`
+- `flavor_preferences`
+- `portion_size`
+- `global_requests`
+- `search_queries`
+
 ### Node 2: Retrieval
 
 - 遍历 `search_queries`
@@ -69,8 +84,16 @@
 ### Node 3: Chef
 
 - 将库存、忌口、宏观需求、检索卡片内容、去重后的参考数据整理为最终上下文
-- 通过流式 LLM 调用持续输出文本块
+- 通过流式 LLM 调用持续输出 Markdown 文本块
 - 每个文本块推送 `recipe_stream`
+- 可选在流结束后补发结构化 `final_structured` 结果
+
+`FinalMealPlan` 第一版固定包含以下字段：
+
+- `plan_summary`
+- `recipes`
+- `inventory_audit`
+- `servings`
 
 ## Retrieval Strategy Design
 
@@ -127,6 +150,7 @@
 - `planning_done`
 - `retrieval_update`
 - `recipe_stream`
+- `final_structured`
 - `debug_context`
 - `error`
 - `done`
@@ -136,7 +160,8 @@
 - `planning_done` 发送结构化约束与关键词
 - `retrieval_update` 发送 query、策略、状态、卡片标题、链接、提取正文
 - `debug_context` 发送喂给 Node 3 的聚合参考上下文
-- `recipe_stream` 发送流式文本块
+- `recipe_stream` 发送流式 Markdown 文本块，作为前端主展示通道
+- `final_structured` 可选发送 `FinalMealPlan` JSON，供程序消费或调试
 - `error` 发送可展示错误信息
 - `done` 用于前端结束本次流
 
@@ -160,7 +185,8 @@ Streamlit 页面包括：
 - 卡片标题超链接
 - 卡片正文或摘要
 - 最终输入给 Node 3 的参考内容
-- 最终生成结果
+- 最终生成的流式 Markdown 菜谱
+- 如存在 `final_structured`，可在折叠面板中展示结构化结果
 
 ## Error Handling
 
@@ -188,8 +214,15 @@ Streamlit 页面包括：
 3. 链路测试
    - MCP 独立测试入口
    - Schema 独立测试入口
+   - Bing 独立测试入口
    - Playwright 独立测试入口
    - Provider 独立测试入口
+
+要求：
+
+- 每一条检索链路都需要有独立测试入口，不仅是 MCP
+- 链路测试结果需要明确展示是否拿到标题、链接、正文或摘要
+- 允许非 MCP 链路失败，但测试入口必须存在，便于单独验证和排障
 
 4. 手工验证
    - 输入复杂食材和忌口
@@ -224,8 +257,9 @@ Streamlit 页面包括：
 
 ## Implementation Notes
 
-- Node 1 与 Node 3 Prompt 保持详细，不做过度删减
-- Node 1 必须强化“经典菜品猜想扩词”
+- Node 1 与 Node 3 Prompt 保持详细，不做过度删减，优先保留用户给出的长版约束
+- Node 1 必须强化“经典菜品猜想扩词”，并在 prompt 中明确要求 4 到 8 个混合维度 query
 - Node 3 必须包含库存分配自审文案
+- Node 3 主输出采用流式 Markdown，可选追加结构化尾事件，不强制前端主区直接展示 JSON
 - 所有可运行链路都需要暴露独立测试入口
 - 当前仓库为空目录，第一版按新项目骨架创建
