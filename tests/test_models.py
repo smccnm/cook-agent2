@@ -1,3 +1,21 @@
+import pytest
+from pydantic import ValidationError
+
+from cook_agent.models import (
+    DebugContextEventPayload,
+    DoneEventPayload,
+    ErrorEventPayload,
+    FinalMealPlan,
+    FinalStructuredEventPayload,
+    IngredientItem,
+    NodeDebugContext,
+    PlanningDoneEventPayload,
+    RecipeStreamEventPayload,
+    RetrievedCardView,
+    RetrievedRecipe,
+    RetrievalUpdateEventPayload,
+    UserMenuConstraints,
+)
 from cook_agent.config import Settings
 
 
@@ -21,3 +39,169 @@ def test_settings_parses_env_aliases_and_blank_strings(monkeypatch):
     assert settings.openai_base_url is None
     assert settings.model_planner == "gemini-2.0-flash"
     assert settings.request_timeout_seconds == 45
+
+
+def test_user_menu_constraints_include_flavor_preferences():
+    constraints = UserMenuConstraints(
+        available_ingredients=[IngredientItem(name="土豆", quantity="3个")],
+        allergies_and_dislikes=["花生"],
+        flavor_preferences=["清淡", "少油"],
+        global_requests="两菜一汤",
+        search_queries=["土豆 番茄 清淡 做法"],
+    )
+
+    assert constraints.portion_size == 1
+    assert constraints.flavor_preferences == ["清淡", "少油"]
+    assert constraints.available_ingredients[0].name == "土豆"
+
+
+def test_retrieved_recipe_and_card_view_keep_source_url():
+    recipe = RetrievedRecipe(
+        source_query="土豆 番茄 做法",
+        source_strategy="Schema",
+        title="番茄土豆片",
+        source_url="https://example.com/recipe",
+        instructions_or_snippet="先切片再翻炒。",
+    )
+    card = RetrievedCardView(
+        title="番茄土豆片",
+        source_url="https://example.com/recipe",
+        snippet="家常做法",
+    )
+
+    assert str(recipe.source_url) == "https://example.com/recipe"
+    assert str(card.source_url) == "https://example.com/recipe"
+
+
+def test_debug_context_and_final_meal_plan_include_core_fields():
+    card = RetrievedCardView(
+        title="番茄土豆片",
+        source_url="https://example.com/recipe",
+        snippet="家常做法",
+    )
+    context = NodeDebugContext(
+        user_input="土豆 番茄 做法",
+        retrieved_cards=[card],
+        planner_summary="清淡家常菜",
+    )
+    plan = FinalMealPlan(
+        plan_summary="两菜一汤",
+        recipes=[
+            RetrievedRecipe(
+                source_query="土豆 番茄 做法",
+                source_strategy="Schema",
+                title="番茄土豆片",
+                source_url="https://example.com/recipe",
+                instructions_or_snippet="先切片再翻炒。",
+            )
+        ],
+        inventory_audit=["土豆足够", "番茄需要补充"],
+        servings=2,
+    )
+
+    assert context.retrieved_cards[0].title == "番茄土豆片"
+    assert plan.plan_summary == "两菜一汤"
+    assert plan.inventory_audit == ["土豆足够", "番茄需要补充"]
+    assert plan.servings == 2
+
+
+def test_sse_event_payload_models_expose_expected_data():
+    constraints = UserMenuConstraints(
+        available_ingredients=[],
+        allergies_and_dislikes=[],
+        flavor_preferences=["清淡"],
+        global_requests="两菜一汤",
+        search_queries=["土豆 番茄 做法"],
+    )
+    debug_context = NodeDebugContext(
+        user_input="土豆 番茄 做法",
+        retrieved_cards=[],
+        planner_summary="清淡家常菜",
+    )
+    final_plan = FinalMealPlan(
+        plan_summary="两菜一汤",
+        recipes=[],
+        inventory_audit=[],
+        servings=2,
+    )
+
+    planning = PlanningDoneEventPayload(constraints=constraints)
+    retrieval = RetrievalUpdateEventPayload(
+        query="土豆 番茄 做法",
+        strategy="Schema",
+        status="success",
+        title="番茄土豆片",
+        source_url="https://example.com/recipe",
+        snippet="家常做法",
+    )
+    debug = DebugContextEventPayload(context=debug_context)
+    stream = RecipeStreamEventPayload(chunk="### 两菜一汤")
+    final = FinalStructuredEventPayload(final_meal_plan=final_plan)
+    error = ErrorEventPayload(message="boom")
+    done = DoneEventPayload()
+
+    assert planning.constraints.flavor_preferences == ["清淡"]
+    assert str(retrieval.source_url) == "https://example.com/recipe"
+    assert debug.context.user_input == "土豆 番茄 做法"
+    assert stream.chunk.startswith("###")
+    assert final.final_meal_plan.servings == 2
+    assert error.message == "boom"
+    assert done.model_dump() == {}
+
+
+def test_portion_size_and_servings_must_be_positive():
+    with pytest.raises(ValidationError):
+        UserMenuConstraints(portion_size=0)
+
+    with pytest.raises(ValidationError):
+        FinalMealPlan(plan_summary="两菜一汤", recipes=[], inventory_audit=[], servings=0)
+
+
+def test_source_url_fields_reject_invalid_urls():
+    with pytest.raises(ValidationError):
+        RetrievedRecipe(
+            source_query="土豆 番茄 做法",
+            source_strategy="Schema",
+            title="番茄土豆片",
+            source_url="not-a-url",
+            instructions_or_snippet="先切片再翻炒。",
+        )
+
+    with pytest.raises(ValidationError):
+        RetrievedCardView(
+            title="番茄土豆片",
+            source_url="ftp://example.com/recipe",
+            snippet="家常做法",
+        )
+
+    with pytest.raises(ValidationError):
+        RetrievalUpdateEventPayload(
+            query="土豆 番茄 做法",
+            strategy="Schema",
+            status="success",
+            source_url="invalid-url",
+        )
+
+
+def test_retrieval_status_enum_rejects_unknown_values():
+    with pytest.raises(ValidationError):
+        RetrievalUpdateEventPayload(
+            query="土豆 番茄 做法",
+            strategy="Schema",
+            status="maybe",
+        )
+
+
+def test_extra_fields_are_rejected_where_models_forbid_them():
+    with pytest.raises(ValidationError):
+        UserMenuConstraints(extra_field="nope")
+
+    with pytest.raises(ValidationError):
+        RetrievedRecipe(
+            source_query="土豆 番茄 做法",
+            source_strategy="Schema",
+            title="番茄土豆片",
+            source_url="https://example.com/recipe",
+            instructions_or_snippet="先切片再翻炒。",
+            extra_field="nope",
+        )
