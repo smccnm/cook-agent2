@@ -17,7 +17,7 @@ from cook_agent.models import (
     UserMenuConstraints,
 )
 from cook_agent.config import Settings
-from cook_agent.llm.provider import GeminiProvider, LLMProvider, MockProvider
+from cook_agent.llm.provider import GeminiProvider, LLMProvider, MockProvider, OpenAIProvider
 
 
 def test_settings_defaults():
@@ -43,6 +43,22 @@ def test_settings_parses_env_aliases_and_blank_strings(monkeypatch):
     assert settings.openai_base_url is None
     assert settings.model_planner == "gemini-2.0-flash"
     assert settings.request_timeout_seconds == 45
+
+
+def test_settings_parse_openai_runtime_options(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com")
+    monkeypatch.setenv("MODEL_REASONING_EFFORT", "xhigh")
+    monkeypatch.setenv("DISABLE_RESPONSE_STORAGE", "true")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.llm_provider == "openai"
+    assert settings.openai_api_key == "sk-test"
+    assert settings.openai_base_url == "https://example.com"
+    assert settings.model_reasoning_effort == "xhigh"
+    assert settings.disable_response_storage is True
 
 
 def test_user_menu_constraints_include_flavor_preferences():
@@ -263,6 +279,49 @@ class _FakeClient:
         self.models = _FakeModelsClient()
 
 
+class _FakeOpenAIResponses:
+    def __init__(self):
+        self.parse_calls = []
+        self.stream_calls = []
+
+    def parse(self, **kwargs):
+        self.parse_calls.append(kwargs)
+
+        class _Response:
+            output_parsed = {"plan_summary": "openai-ok", "count": 3}
+            output_text = '{"plan_summary":"openai-ok","count":3}'
+
+        return _Response()
+
+    def stream(self, **kwargs):
+        self.stream_calls.append(kwargs)
+
+        class _Event:
+            def __init__(self, event_type, delta=None):
+                self.type = event_type
+                self.delta = delta
+
+        class _Stream:
+            def __enter__(self_inner):
+                return iter(
+                    [
+                        _Event("response.created"),
+                        _Event("response.output_text.delta", "alpha"),
+                        _Event("response.output_text.delta", "beta"),
+                    ]
+                )
+
+            def __exit__(self_inner, exc_type, exc, tb):
+                return False
+
+        return _Stream()
+
+
+class _FakeOpenAIClient:
+    def __init__(self):
+        self.responses = _FakeOpenAIResponses()
+
+
 class _DemoPlanModel(BaseModel):
     plan_summary: str
     count: int
@@ -276,6 +335,11 @@ def test_llm_provider_exposes_structured_and_stream_contracts():
 def test_gemini_provider_requires_api_key():
     with pytest.raises(ValueError):
         GeminiProvider(api_key="")
+
+
+def test_openai_provider_requires_api_key():
+    with pytest.raises(ValueError):
+        OpenAIProvider(api_key="")
 
 
 @pytest.mark.asyncio

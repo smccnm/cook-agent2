@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = Field(default=None, validation_alias="GEMINI_API_KEY")
     openai_api_key: str | None = Field(default=None, validation_alias="OPENAI_API_KEY")
     openai_base_url: str | None = Field(default=None, validation_alias="OPENAI_BASE_URL")
+    model_reasoning_effort: str | None = Field(
+        default=None, validation_alias="MODEL_REASONING_EFFORT"
+    )
+    disable_response_storage: bool = Field(
+        default=False, validation_alias="DISABLE_RESPONSE_STORAGE"
+    )
     model_planner: str | None = Field(default=None, validation_alias="MODEL_PLANNER")
     model_chef: str | None = Field(default=None, validation_alias="MODEL_CHEF")
     mcp_base_url: str | None = Field(default=None, validation_alias="MCP_BASE_URL")
@@ -29,6 +35,7 @@ class Settings(BaseSettings):
         "gemini_api_key",
         "openai_api_key",
         "openai_base_url",
+        "model_reasoning_effort",
         "model_planner",
         "model_chef",
         "mcp_base_url",

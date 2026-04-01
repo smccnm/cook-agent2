@@ -13,7 +13,7 @@ from cook_agent.agent import process_agent_stream
 from cook_agent.config import Settings
 from cook_agent.llm.chef import ChefService
 from cook_agent.llm.planner import PlannerService
-from cook_agent.llm.provider import GeminiProvider, MockProvider
+from cook_agent.llm.provider import GeminiProvider, MockProvider, OpenAIProvider
 from cook_agent.retrieval.bing_strategy import BingRecipeStrategy
 from cook_agent.retrieval.mcp_strategy import MCPRecipeStrategy, discover_default_command
 from cook_agent.retrieval.playwright_strategy import PlaywrightRecipeStrategy
@@ -37,6 +37,16 @@ def _build_runtime() -> dict[str, object]:
     llm_provider = settings.llm_provider.strip().lower()
     if llm_provider == "mock":
         provider = MockProvider()
+    elif llm_provider == "openai":
+        if not settings.openai_api_key:
+            raise RuntimeError("OPENAI_API_KEY is required to stream meal plans")
+        provider = OpenAIProvider(
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_base_url,
+            model=settings.model_planner or settings.model_chef or "gpt-5.4",
+            reasoning_effort=settings.model_reasoning_effort,
+            store=False if settings.disable_response_storage else None,
+        )
     else:
         if not settings.gemini_api_key:
             raise RuntimeError("GEMINI_API_KEY is required to stream meal plans")
@@ -55,6 +65,7 @@ def _build_runtime() -> dict[str, object]:
                 base_url=settings.mcp_base_url,
                 command=mcp_command if not settings.mcp_base_url else None,
                 timeout_seconds=settings.request_timeout_seconds,
+                force_list_feeds_fallback=True,
             )
         )
     strategies.append(SchemaRecipeStrategy(timeout_seconds=settings.request_timeout_seconds))
@@ -162,6 +173,7 @@ async def run_mcp_chain_test(query: str) -> dict[str, Any]:
         base_url=settings.mcp_base_url,
         command=command if not settings.mcp_base_url else None,
         timeout_seconds=settings.request_timeout_seconds,
+        force_list_feeds_fallback=True,
     )
     recipes = await strategy.retrieve(query)
     return _recipe_summary_payload(

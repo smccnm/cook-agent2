@@ -55,6 +55,25 @@ def test_build_runtime_supports_mock_provider(monkeypatch):
     assert runtime["retrieval_service"] is not None
 
 
+def test_build_runtime_supports_openai_provider(monkeypatch):
+    from cook_agent import main
+    from cook_agent.llm.provider import OpenAIProvider
+
+    main.get_settings.cache_clear()
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://example.com")
+    monkeypatch.setenv("MODEL_REASONING_EFFORT", "xhigh")
+    monkeypatch.setenv("DISABLE_RESPONSE_STORAGE", "true")
+    monkeypatch.setattr(main, "get_settings", lambda: main.Settings(_env_file=None))
+    monkeypatch.setattr(main, "discover_default_command", lambda: None)
+
+    runtime = main._build_runtime()
+
+    assert isinstance(runtime["planner"]._provider, OpenAIProvider)
+    assert runtime["retrieval_service"] is not None
+
+
 def test_stream_meal_plan_endpoint_serializes_sse_events(monkeypatch):
     from cook_agent import main
 
